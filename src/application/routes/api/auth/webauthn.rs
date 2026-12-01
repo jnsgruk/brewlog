@@ -525,7 +525,7 @@ pub(crate) async fn discoverable_auth_finish(
         .ok_or(StatusCode::BAD_REQUEST)?;
 
     // Extract user UUID and credential ID from the credential
-    let (user_uuid, _credential_id) = state
+    let (user_uuid, credential_id) = state
         .webauthn
         .identify_discoverable_authentication(&payload.credential)
         .map_err(|err| {
@@ -543,7 +543,7 @@ pub(crate) async fn discoverable_auth_finish(
             StatusCode::UNAUTHORIZED
         })?;
 
-    // Load user's passkeys and convert to DiscoverableKey
+    // Find the credential among this user's stored passkeys.
     let credentials = state
         .passkey_repo
         .list_by_user(user.id)
@@ -553,59 +553,53 @@ pub(crate) async fn discoverable_auth_finish(
             StatusCode::INTERNAL_SERVER_ERROR
         })?;
 
-    let mut discoverable_keys: Vec<DiscoverableKey> = Vec::new();
-    for cred in &credentials {
+    let mut matched_passkey = None;
+    for cred in credentials {
         let passkey: Passkey = serde_json::from_str(&cred.credential_json).map_err(|err| {
             error!(error = %err, credential_id = %cred.id, "failed to deserialize passkey for discoverable auth");
             StatusCode::INTERNAL_SERVER_ERROR
         })?;
-        discoverable_keys.push(DiscoverableKey::from(&passkey));
+        if passkey.cred_id().as_slice() == credential_id {
+            matched_passkey = Some((cred.id, passkey));
+            break;
+        }
     }
+    let (cred_id, mut passkey) = matched_passkey.ok_or(StatusCode::UNAUTHORIZED)?;
 
     // Complete discoverable authentication
     let auth_result = state
         .webauthn
-        .finish_discoverable_authentication(&payload.credential, auth_state, &discoverable_keys)
+        .finish_discoverable_authentication_v2(&payload.credential, auth_state, &passkey)
         .map_err(|err| {
             warn!(error = %err, "discoverable authentication failed");
             StatusCode::UNAUTHORIZED
         })?;
 
     // Update credential counter if needed
-    let credential_id = auth_result.cred_id();
-    for cred in &credentials {
-        let passkey: Passkey = match serde_json::from_str(&cred.credential_json) {
-            Ok(p) => p,
-            Err(_) => continue,
-        };
-        if passkey.cred_id() == credential_id && auth_result.needs_update() {
-            let mut updated_passkey = passkey;
-            updated_passkey.update_credential(&auth_result);
-            match serde_json::to_string(&updated_passkey) {
-                Ok(updated_json) => {
-                    if let Err(err) = state
-                        .passkey_repo
-                        .update_credential_json(cred.id, &updated_json)
-                        .await
-                    {
-                        warn!(error = %err, credential_id = %cred.id, "failed to update passkey credential counter");
-                    }
-                }
-                Err(err) => {
-                    warn!(error = %err, "failed to serialize updated passkey credential");
+    if auth_result.needs_update() {
+        passkey.update_credential(&auth_result);
+        match serde_json::to_string(&passkey) {
+            Ok(updated_json) => {
+                if let Err(err) = state
+                    .passkey_repo
+                    .update_credential_json(cred_id, &updated_json)
+                    .await
+                {
+                    warn!(error = %err, credential_id = %cred_id, "failed to update passkey credential counter");
                 }
             }
-
-            // Update last used timestamp
-            let passkey_repo = state.passkey_repo.clone();
-            let cred_id = cred.id;
-            tokio::spawn(async move {
-                if let Err(err) = passkey_repo.update_last_used(cred_id).await {
-                    warn!(error = %err, credential_id = %cred_id, "failed to update passkey last_used");
-                }
-            });
-            break;
+            Err(err) => {
+                warn!(error = %err, "failed to serialize updated passkey credential");
+            }
         }
+
+        // Update last used timestamp
+        let passkey_repo = state.passkey_repo.clone();
+        tokio::spawn(async move {
+            if let Err(err) = passkey_repo.update_last_used(cred_id).await {
+                warn!(error = %err, credential_id = %cred_id, "failed to update passkey last_used");
+            }
+        });
     }
 
     create_session(&state, &cookies, user.id).await;
