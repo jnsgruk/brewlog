@@ -70,6 +70,15 @@ pub struct BackupImage {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+pub struct BackupBrew {
+    #[serde(flatten)]
+    pub brew: Brew,
+    // Older backups did not record refundable stock. Do not infer it from the dose.
+    #[serde(default)]
+    pub inventory_deducted: f64,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
 pub struct BackupData {
     pub version: u32,
     pub created_at: DateTime<Utc>,
@@ -77,7 +86,7 @@ pub struct BackupData {
     pub gear: Vec<Gear>,
     pub roasts: Vec<Roast>,
     pub bags: Vec<Bag>,
-    pub brews: Vec<Brew>,
+    pub brews: Vec<BackupBrew>,
     #[serde(default)]
     pub cafes: Vec<Cafe>,
     #[serde(default)]
@@ -242,15 +251,21 @@ impl BackupService {
         Ok(records.into_iter().map(BagRecord::into_domain).collect())
     }
 
-    async fn export_brews(&self) -> anyhow::Result<Vec<Brew>> {
+    async fn export_brews(&self) -> anyhow::Result<Vec<BackupBrew>> {
         let records = sqlx::query_as::<_, BrewRecord>(
-            "SELECT id, bag_id, coffee_weight, grinder_id, grind_setting, brewer_id, filter_paper_id, water_volume, water_temp, quick_notes, brew_time, created_at, updated_at FROM brews ORDER BY id",
+            "SELECT id, bag_id, coffee_weight, grinder_id, grind_setting, brewer_id, filter_paper_id, water_volume, water_temp, quick_notes, brew_time, created_at, updated_at, inventory_deducted FROM brews ORDER BY id",
         )
         .fetch_all(&self.pool)
         .await
         .context("failed to export brews")?;
 
-        Ok(records.into_iter().map(BrewRecord::into_domain).collect())
+        Ok(records
+            .into_iter()
+            .map(|record| BackupBrew {
+                inventory_deducted: record.inventory_deducted,
+                brew: record.into_domain(),
+            })
+            .collect())
     }
 
     async fn export_cafes(&self) -> anyhow::Result<Vec<Cafe>> {
@@ -445,9 +460,10 @@ impl BackupService {
     async fn restore_brews(
         &self,
         tx: &mut DatabaseTransaction<'_>,
-        brews: &[Brew],
+        brews: &[BackupBrew],
     ) -> anyhow::Result<()> {
-        for brew in brews {
+        for backup_brew in brews {
+            let brew = &backup_brew.brew;
             let quick_notes_json = if brew.quick_notes.is_empty() {
                 None
             } else {
@@ -456,7 +472,7 @@ impl BackupService {
             };
 
             sqlx::query(
-                "INSERT INTO brews (id, bag_id, coffee_weight, grinder_id, grind_setting, brewer_id, filter_paper_id, water_volume, water_temp, quick_notes, brew_time, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO brews (id, bag_id, coffee_weight, grinder_id, grind_setting, brewer_id, filter_paper_id, water_volume, water_temp, quick_notes, brew_time, created_at, updated_at, inventory_deducted) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             )
             .bind(i64::from(brew.id))
             .bind(i64::from(brew.bag_id))
@@ -471,6 +487,7 @@ impl BackupService {
             .bind(brew.brew_time)
             .bind(brew.created_at)
             .bind(brew.updated_at)
+            .bind(backup_brew.inventory_deducted)
             .execute(&mut **tx)
             .await
             .context("failed to restore brew")?;
@@ -722,6 +739,7 @@ struct BrewRecord {
     brew_time: Option<i32>,
     created_at: DateTime<Utc>,
     updated_at: DateTime<Utc>,
+    inventory_deducted: f64,
 }
 
 impl BrewRecord {
