@@ -15,36 +15,13 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Install mise
-        uses: jdx/mise-action@v4
-
-      - name: Cache Cargo artifacts
-        uses: actions/cache@v6
+      - name: Launch Workshop
+        uses: canonical/launch-workshop@b9e184e38f49808ced78e25de19483fe02484c46 # v1.0.1
         with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-            target/
-          key: cargo-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}-check
-          restore-keys: |
-            cargo-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}-
-            cargo-${{ runner.os }}-
+          cache: rust:cargo-registry
 
-      - name: Install system dependencies
-        run: sudo apt-get update && sudo apt-get install -y clang lld mold libssl-dev pkg-config
-
-      - name: Ensure Rust components
-        run: rustup component add rustfmt clippy
-
-      - name: Check formatting
-        run: cargo fmt -- --check
-
-      - name: Clippy
-        run: cargo clippy -- -D warnings
-
-      - name: Run tests
-        run: cargo test -- --show-output
+      - name: Run checks
+        run: workshop run -- check -- --show-output
 
   e2e:
     name: E2E Tests
@@ -53,27 +30,13 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Install mise
-        uses: jdx/mise-action@v4
-
-      - name: Cache Cargo artifacts
-        uses: actions/cache@v6
+      - name: Launch Workshop
+        uses: canonical/launch-workshop@b9e184e38f49808ced78e25de19483fe02484c46 # v1.0.1
         with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-            target/
-          key: cargo-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}-e2e
-          restore-keys: |
-            cargo-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}-
-            cargo-${{ runner.os }}-
-
-      - name: Install system dependencies
-        run: sudo apt-get update && sudo apt-get install -y clang lld mold libssl-dev pkg-config libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxrandr2 libgbm1 libpango-1.0-0 libcairo2 libasound2t64 libnss3 libxshmfence1
+          cache: rust:cargo-registry
 
       - name: Install Chrome for Testing
-        run: mise run install-e2e
+        run: workshop run -- install-e2e
 
       - name: Run E2E tests
-        run: cargo test --features e2e --test e2e -- --show-output
+        run: workshop run -- test-e2e -- --show-output

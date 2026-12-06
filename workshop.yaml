@@ -1,0 +1,54 @@
+name: brewlog
+base: ubuntu@26.04
+
+sdks:
+  - name: rust
+    channel: latest/stable
+  - name: node
+    channel: 24/stable
+  - name: prek
+    channel: latest/stable
+  - name: codex
+    channel: latest/stable
+  - name: project-dev-tools
+  - name: project-flyctl
+
+actions:
+  build: cargo build --locked "$@"
+  check: |
+    set -euo pipefail
+    cargo fmt -- --check
+    cargo clippy --locked -- -D warnings
+    cargo test --locked "$@"
+  fmt: |
+    set -euo pipefail
+    cargo fmt
+    find . \( -path './target' -o -path './.git' \) -prune -o \
+      -name '*.sh' -exec shfmt -i 2 -s -w {} +
+    find . \( -path './target' -o -path './.git' \) -prune -o \
+      \( -name '*.css' -o -name '*.json' -o -name '*.yaml' -o -name '*.yml' -o -name '*.md' \) \
+      ! -path './.kb/agents.md' -exec npx --yes oxfmt@0.81.0 --write {} +
+  pre-commit: prek run -av "$@"
+  test: cargo test --locked "$@"
+  install-e2e: |
+    set -euo pipefail
+    if [[ "$(uname -m)" != x86_64 ]]; then
+      echo "Chrome for Testing requires Linux amd64 in this workshop" >&2
+      exit 1
+    fi
+
+    browser_dir="${CHROME_FOR_TESTING_DIR:-$HOME/.cache/brewlog/chrome-for-testing}"
+    browser_version=158.0.8127.107
+    release="https://storage.googleapis.com/chrome-for-testing-public/$browser_version/linux64"
+    download_dir=$(mktemp -d)
+    trap 'rm -rf "$download_dir"' EXIT
+
+    for browser in chrome chromedriver; do
+      archive="$browser-linux64.zip"
+      curl --retry 3 -fsSLo "$download_dir/$archive" "$release/$archive"
+      mkdir -p "$browser_dir/$browser"
+      unzip -qo "$download_dir/$archive" -d "$browser_dir/$browser"
+    done
+  test-e2e: cargo test --locked --features e2e --test e2e "$@"
+  codex: codex --yolo "$@"
+  deploy: flyctl deploy "$@"
