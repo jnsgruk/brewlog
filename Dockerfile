@@ -13,6 +13,7 @@ ENV RUSTUP_HOME=/usr/local/rustup \
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     build-essential \
+    cmake \
     pkg-config \
     libssl-dev \
     mold \
