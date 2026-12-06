@@ -16,9 +16,11 @@ target/
 # Not needed in the container
 scripts/
 tests/
-CLAUDE.md
+AGENTS.md
+**/.kb/
 LICENSE
 README.md
 prek.toml
-.mise.toml
+.workshop/
+workshop.yaml
 .cargo/

@@ -1,0 +1,32 @@
+#!/bin/bash
+set -euo pipefail
+
+case "$(dpkg --print-architecture)" in
+amd64)
+  arch=x86_64
+  checksum=62dd00a7672342d264cf60cedd6fd1082497cf9ba4164d01964308121674e1d5
+  ;;
+arm64)
+  arch=arm64
+  checksum=ede85c31fbc139eebec3a004270a622a793779eae3da98d3f389408d06de1e03
+  ;;
+*)
+  echo "flyctl supports only amd64 and arm64" >&2
+  exit 1
+  ;;
+esac
+
+export DEBIAN_FRONTEND=noninteractive
+apt-get update
+apt-get install -y --no-install-recommends ca-certificates curl
+
+version=0.5.27
+archive="flyctl_${version}_Linux_${arch}.tar.gz"
+download_dir=$(mktemp -d)
+trap 'rm -rf "$download_dir"' EXIT
+cd "$download_dir"
+
+curl --retry 3 -fsSLo "$archive" "https://github.com/superfly/flyctl/releases/download/v$version/$archive"
+printf '%s  %s\n' "$checksum" "$archive" | sha256sum -c
+tar -xzf "$archive" flyctl
+install -m 0755 flyctl /usr/local/bin/flyctl

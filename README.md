@@ -153,31 +153,51 @@ LiteLLM proxy) instead of OpenRouter. Sends no server-side tools.
 
 ## Development Setup
 
-Install [mise](https://mise.jdx.dev/) then set up the development environment:
+Brewlog uses [Canonical Workshop](https://github.com/canonical/workshop) for local
+development and CI. On a host with [LXD configured](https://ubuntu.com/workshop/docs/tutorial/part-1-get-started/#tut-install),
+install Workshop and launch the environment from the repository root.
 
 ```bash
-sudo apt update
-sudo apt install -y clang mold pkg-config libssl-dev \
-    libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libxkbcommon0 \
-    libxcomposite1 libxdamage1 libxrandr2 libgbm1 libpango-1.0-0 \
-    libcairo2 libasound2t64 libnss3 libxshmfence1
-mise trust
-mise install              # Install all dev tools
-mise run install-e2e      # Install Chrome for Testing + ChromeDriver
-prek install              # Install git hooks
+sudo snap install workshop --classic
+workshop launch
+workshop run -- check
 ```
+
+Use `workshop refresh` after pulling changes to the Workshop definition or SDKs.
+The environment uses the stable Rust SDK and provides Node.js, prek, Codex, Tailwind
+CSS, and flyctl.
 
 ## Contributing
 
 ```bash
-prek run -av              # Run all lints, tests, formatters
-mise run fmt              # Format all files
-mise run check            # Full CI validation (fmt + lint + test)
-mise run test             # Run all tests
-cargo build               # Build
+workshop run -- fmt
+workshop run -- pre-commit
+workshop run -- build
+workshop run -- test
+workshop run -- codex
 ```
 
-See [CLAUDE.md](CLAUDE.md) for architecture, code patterns, and development conventions.
+The `codex` action runs `codex --yolo` inside the workshop. Use `workshop shell`
+to run Cargo commands directly. For new SQL migrations, install the SQLx CLI
+inside the workshop and use `sqlx migrate add <name>`.
+
+Browser tests use matching Chrome for Testing and ChromeDriver builds on Linux
+amd64. Install them once per workshop and run the E2E suite.
+
+```bash
+workshop run -- install-e2e
+workshop run -- test-e2e
+```
+
+Both actions use `$HOME/.cache/brewlog/chrome-for-testing` by default. To use
+another directory, forward `CHROME_FOR_TESTING_DIR` to both actions with
+`workshop run --env CHROME_FOR_TESTING_DIR -- <action>`.
+
+GitHub Actions runs the same check and browser test actions on pull requests.
+For deployment, it publishes the Docker image to GHCR and passes its tag to
+the Workshop `deploy` action with the Fly.io token.
+
+See [AGENTS.md](AGENTS.md) for architecture, code patterns, and development conventions.
 
 ## License
 

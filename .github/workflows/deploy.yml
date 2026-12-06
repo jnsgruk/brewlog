@@ -15,47 +15,24 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Install mise
-        uses: jdx/mise-action@v4
-
-      - name: Cache Cargo artifacts
-        uses: actions/cache@v6
+      - name: Launch Workshop
+        uses: canonical/launch-workshop@b9e184e38f49808ced78e25de19483fe02484c46 # v1.0.1
         with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-            target/
-          key: cargo-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}-check
-          restore-keys: |
-            cargo-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}-
-            cargo-${{ runner.os }}-
+          cache: rust:cargo-registry
 
-      - name: Install system dependencies
-        run: sudo apt-get update && sudo apt-get install -y clang lld mold libssl-dev pkg-config
-
-      - name: Ensure Rust components
-        run: rustup component add rustfmt clippy
-
-      - name: Check formatting
-        run: cargo fmt -- --check
-
-      - name: Clippy
-        run: cargo clippy -- -D warnings
-
-      - name: Run tests
-        run: cargo test -- --show-output
+      - name: Run checks
+        run: workshop run -- check -- --show-output
 
   deploy:
     name: Deploy
     runs-on: ubuntu-latest
     needs: [check]
+    permissions:
+      contents: read
+      packages: write
     steps:
       - name: Checkout
         uses: actions/checkout@v7
-
-      - name: Install mise
-        uses: jdx/mise-action@v4
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
@@ -82,8 +59,10 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+      - name: Launch Workshop
+        uses: canonical/launch-workshop@b9e184e38f49808ced78e25de19483fe02484c46 # v1.0.1
+
       - name: Deploy to Fly.io
-        run: |
-          flyctl deploy -i "ghcr.io/jnsgruk/brewlog:${{ github.sha }}"
+        run: workshop run --env FLY_ACCESS_TOKEN -- deploy -i "ghcr.io/jnsgruk/brewlog:${{ github.sha }}"
         env:
           FLY_ACCESS_TOKEN: ${{ secrets.FLY_API_TOKEN }}
