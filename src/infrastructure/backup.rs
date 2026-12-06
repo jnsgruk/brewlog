@@ -106,15 +106,35 @@ impl BackupService {
     }
 
     pub async fn export(&self) -> anyhow::Result<BackupData> {
-        let roasters = self.export_roasters().await?;
-        let gear = self.export_gear().await?;
-        let roasts = self.export_roasts().await?;
-        let bags = self.export_bags().await?;
-        let brews = self.export_brews().await?;
-        let cafes = self.export_cafes().await?;
-        let cups = self.export_cups().await?;
-        let timeline_events = self.export_timeline_events().await?;
-        let images = self.export_images().await?;
+        self.export_with(std::future::ready(())).await
+    }
+
+    // The hook lets the regression test commit a write between the bag and brew reads.
+    async fn export_with(
+        &self,
+        after_bags: impl std::future::Future<Output = ()>,
+    ) -> anyhow::Result<BackupData> {
+        // Keep every table read in the same SQLite snapshot.
+        let mut tx = self
+            .pool
+            .begin()
+            .await
+            .context("failed to begin export transaction")?;
+
+        let roasters = Self::export_roasters(&mut tx).await?;
+        let gear = Self::export_gear(&mut tx).await?;
+        let roasts = Self::export_roasts(&mut tx).await?;
+        let bags = Self::export_bags(&mut tx).await?;
+        after_bags.await;
+        let brews = Self::export_brews(&mut tx).await?;
+        let cafes = Self::export_cafes(&mut tx).await?;
+        let cups = Self::export_cups(&mut tx).await?;
+        let timeline_events = Self::export_timeline_events(&mut tx).await?;
+        let images = Self::export_images(&mut tx).await?;
+
+        tx.commit()
+            .await
+            .context("failed to commit export transaction")?;
 
         Ok(BackupData {
             version: 2,
@@ -198,11 +218,11 @@ impl BackupService {
 
     // --- Export methods ---
 
-    async fn export_roasters(&self) -> anyhow::Result<Vec<Roaster>> {
+    async fn export_roasters(tx: &mut DatabaseTransaction<'_>) -> anyhow::Result<Vec<Roaster>> {
         let records = sqlx::query_as::<_, RoasterRecord>(
             "SELECT id, name, slug, country, city, homepage, created_at FROM roasters ORDER BY id",
         )
-        .fetch_all(&self.pool)
+        .fetch_all(&mut **tx)
         .await
         .context("failed to export roasters")?;
 
@@ -212,11 +232,11 @@ impl BackupService {
             .collect())
     }
 
-    async fn export_gear(&self) -> anyhow::Result<Vec<Gear>> {
+    async fn export_gear(tx: &mut DatabaseTransaction<'_>) -> anyhow::Result<Vec<Gear>> {
         let records = sqlx::query_as::<_, GearRecord>(
             "SELECT id, category, make, model, created_at, updated_at FROM gear ORDER BY id",
         )
-        .fetch_all(&self.pool)
+        .fetch_all(&mut **tx)
         .await
         .context("failed to export gear")?;
 
@@ -226,11 +246,11 @@ impl BackupService {
             .collect::<anyhow::Result<Vec<_>>>()
     }
 
-    async fn export_roasts(&self) -> anyhow::Result<Vec<Roast>> {
+    async fn export_roasts(tx: &mut DatabaseTransaction<'_>) -> anyhow::Result<Vec<Roast>> {
         let records = sqlx::query_as::<_, RoastRecord>(
             "SELECT id, roaster_id, name, slug, origin, region, producer, process, tasting_notes, created_at FROM roasts ORDER BY id",
         )
-        .fetch_all(&self.pool)
+        .fetch_all(&mut **tx)
         .await
         .context("failed to export roasts")?;
 
@@ -240,22 +260,22 @@ impl BackupService {
             .collect::<anyhow::Result<Vec<_>>>()
     }
 
-    async fn export_bags(&self) -> anyhow::Result<Vec<Bag>> {
+    async fn export_bags(tx: &mut DatabaseTransaction<'_>) -> anyhow::Result<Vec<Bag>> {
         let records = sqlx::query_as::<_, BagRecord>(
             "SELECT id, roast_id, roast_date, amount, remaining, closed, finished_at, created_at, updated_at FROM bags ORDER BY id",
         )
-        .fetch_all(&self.pool)
+        .fetch_all(&mut **tx)
         .await
         .context("failed to export bags")?;
 
         Ok(records.into_iter().map(BagRecord::into_domain).collect())
     }
 
-    async fn export_brews(&self) -> anyhow::Result<Vec<BackupBrew>> {
+    async fn export_brews(tx: &mut DatabaseTransaction<'_>) -> anyhow::Result<Vec<BackupBrew>> {
         let records = sqlx::query_as::<_, BrewRecord>(
             "SELECT id, bag_id, coffee_weight, grinder_id, grind_setting, brewer_id, filter_paper_id, water_volume, water_temp, quick_notes, brew_time, created_at, updated_at, inventory_deducted FROM brews ORDER BY id",
         )
-        .fetch_all(&self.pool)
+        .fetch_all(&mut **tx)
         .await
         .context("failed to export brews")?;
 
@@ -268,33 +288,35 @@ impl BackupService {
             .collect())
     }
 
-    async fn export_cafes(&self) -> anyhow::Result<Vec<Cafe>> {
+    async fn export_cafes(tx: &mut DatabaseTransaction<'_>) -> anyhow::Result<Vec<Cafe>> {
         let records = sqlx::query_as::<_, CafeRecord>(
             "SELECT id, name, slug, city, country, latitude, longitude, website, created_at, updated_at FROM cafes ORDER BY id",
         )
-        .fetch_all(&self.pool)
+        .fetch_all(&mut **tx)
         .await
         .context("failed to export cafes")?;
 
         Ok(records.into_iter().map(CafeRecord::into_domain).collect())
     }
 
-    async fn export_cups(&self) -> anyhow::Result<Vec<Cup>> {
+    async fn export_cups(tx: &mut DatabaseTransaction<'_>) -> anyhow::Result<Vec<Cup>> {
         let records = sqlx::query_as::<_, CupRecord>(
             "SELECT id, roast_id, cafe_id, created_at, updated_at FROM cups ORDER BY id",
         )
-        .fetch_all(&self.pool)
+        .fetch_all(&mut **tx)
         .await
         .context("failed to export cups")?;
 
         Ok(records.into_iter().map(CupRecord::into_domain).collect())
     }
 
-    async fn export_timeline_events(&self) -> anyhow::Result<Vec<TimelineEvent>> {
+    async fn export_timeline_events(
+        tx: &mut DatabaseTransaction<'_>,
+    ) -> anyhow::Result<Vec<TimelineEvent>> {
         let records = sqlx::query_as::<_, TimelineEventRecord>(
             "SELECT id, entity_type, entity_id, action, occurred_at, title, details_json, tasting_notes_json, slug, roaster_slug, brew_data_json FROM timeline_events ORDER BY id",
         )
-        .fetch_all(&self.pool)
+        .fetch_all(&mut **tx)
         .await
         .context("failed to export timeline events")?;
 
@@ -304,11 +326,11 @@ impl BackupService {
             .collect::<anyhow::Result<Vec<_>>>()
     }
 
-    async fn export_images(&self) -> anyhow::Result<Vec<BackupImage>> {
+    async fn export_images(tx: &mut DatabaseTransaction<'_>) -> anyhow::Result<Vec<BackupImage>> {
         let records = sqlx::query_as::<_, ImageRecord>(
             "SELECT entity_type, entity_id, content_type, image_data, thumbnail_data FROM entity_images ORDER BY entity_type, entity_id",
         )
-        .fetch_all(&self.pool)
+        .fetch_all(&mut **tx)
         .await
         .context("failed to export images")?;
 
@@ -882,5 +904,71 @@ impl ImageRecord {
             image_data: self.image_data,
             thumbnail_data: self.thumbnail_data,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::brews::NewBrew;
+    use crate::domain::repositories::BrewRepository;
+    use crate::infrastructure::database::Database;
+    use crate::infrastructure::repositories::brews::SqlBrewRepository;
+
+    #[tokio::test]
+    async fn export_uses_one_snapshot_during_brew_creation() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let url = format!("sqlite://{}", dir.path().join("backup.sqlite").display());
+        let reader = Database::connect(&url).await?;
+        // Each pool has one connection. A separate pool allows the WAL writer
+        // to commit while the export holds its read transaction open.
+        let writer = Database::connect(&url).await?;
+        let backup = BackupService::new(reader.clone_pool());
+        let brews = SqlBrewRepository::new(writer.clone_pool());
+
+        for statement in [
+            "INSERT INTO roasters (id, name, slug, country) VALUES (1, 'Roaster', 'roaster', 'UK')",
+            "INSERT INTO roasts (id, roaster_id, name, slug) VALUES (1, 1, 'Roast', 'roast')",
+            "INSERT INTO bags (id, roast_id, amount, remaining) VALUES (1, 1, 250, 250)",
+            "INSERT INTO gear (id, category, make, model) VALUES (1, 'grinder', 'Test', 'Grinder'), (2, 'brewer', 'Test', 'Brewer')",
+        ] {
+            sqlx::query(statement).execute(writer.pool()).await?;
+        }
+
+        let snapshot = backup
+            .export_with(async {
+                brews
+                    .insert(NewBrew {
+                        bag_id: BagId::new(1),
+                        coffee_weight: 15.0,
+                        grinder_id: GearId::new(1),
+                        grind_setting: 24.0,
+                        brewer_id: GearId::new(2),
+                        filter_paper_id: None,
+                        water_volume: 250,
+                        water_temp: 93.5,
+                        quick_notes: vec![],
+                        brew_time: None,
+                        created_at: None,
+                    })
+                    .await
+                    .expect("brew must commit between the bag and brew reads");
+            })
+            .await?;
+
+        // The export must reflect the state before the committed write.
+        assert_eq!(snapshot.bags.len(), 1);
+        assert_eq!(snapshot.bags[0].remaining, 250.0);
+        assert!(snapshot.brews.is_empty(), "export mixed SQLite snapshots");
+
+        // Verify the write actually committed and a fresh public export sees it.
+        let current = backup.export().await?;
+        assert_eq!(current.bags.len(), 1);
+        assert_eq!(current.bags[0].remaining, 235.0);
+        assert_eq!(current.brews.len(), 1);
+        assert_eq!(current.brews[0].brew.bag_id, current.bags[0].id);
+        assert_eq!(current.brews[0].inventory_deducted, 15.0);
+
+        Ok(())
     }
 }
