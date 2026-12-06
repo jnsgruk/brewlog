@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use brewlog::application::services::{CafeService, GearService, RoastService, RoasterService};
 use brewlog::domain::bags::{Bag, BagFilter, BagSortKey, NewBag};
-use brewlog::domain::brews::{Brew, BrewFilter, BrewSortKey, NewBrew};
+use brewlog::domain::brews::{Brew, BrewFilter, BrewSortKey, NewBrew, UpdateBrew};
 use brewlog::domain::cafes::{Cafe, CafeSortKey, NewCafe};
 use brewlog::domain::gear::{Gear, GearCategory, GearFilter, GearSortKey, NewGear};
 use brewlog::domain::listing::{ListRequest, PageSize};
@@ -304,6 +304,73 @@ async fn populate_test_data(db: &TestDb) -> (Roaster, Roast, Bag, Gear, Gear, Ge
         brew,
         cafe,
     )
+}
+
+#[tokio::test]
+async fn backup_preserves_partial_brew_inventory_deduction() {
+    let source = create_test_db().await;
+    let (_, roast, _, grinder, brewer, _, _, _) = populate_test_data(&source).await;
+    let bag = source
+        .bag_repo
+        .insert(NewBag {
+            roast_id: roast.id,
+            roast_date: None,
+            amount: 12.5,
+            created_at: None,
+        })
+        .await
+        .unwrap();
+    let brew = source
+        .brew_repo
+        .insert(NewBrew {
+            bag_id: bag.id,
+            coffee_weight: 15.0,
+            grinder_id: grinder.id,
+            grind_setting: 24.0,
+            brewer_id: brewer.id,
+            filter_paper_id: None,
+            water_volume: 250,
+            water_temp: 93.5,
+            quick_notes: vec![],
+            brew_time: None,
+            created_at: None,
+        })
+        .await
+        .unwrap();
+    let mut json = serde_json::to_value(source.backup_service.export().await.unwrap()).unwrap();
+
+    for (legacy, expected_remaining) in [(false, 2.5), (true, 0.0)] {
+        if legacy {
+            for brew in json["brews"].as_array_mut().unwrap() {
+                brew.as_object_mut().unwrap().remove("inventory_deducted");
+            }
+        }
+
+        let target = create_test_db().await;
+        target
+            .backup_service
+            .restore(serde_json::from_value(json.clone()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(target.bag_repo.get(bag.id).await.unwrap().remaining, 0.0);
+
+        target
+            .brew_repo
+            .update(
+                brew.id,
+                UpdateBrew {
+                    coffee_weight: Some(10.0),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            target.bag_repo.get(bag.id).await.unwrap().remaining,
+            expected_remaining,
+            "legacy backup: {legacy}"
+        );
+    }
 }
 
 #[tokio::test]
