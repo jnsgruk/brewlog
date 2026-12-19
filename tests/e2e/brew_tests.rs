@@ -60,6 +60,62 @@ async fn create_brew_with_api_prerequisites() {
 }
 
 #[tokio::test]
+async fn brew_size_presets_set_editable_dose_and_volume() {
+    let app = spawn_app_with_auth().await;
+    let roaster = create_default_roaster(&app).await;
+    let roast = create_default_roast(&app, roaster.id).await;
+    create_default_bag(&app, roast.id).await;
+    create_default_gear(&app, "grinder", "Comandante", "C40 MK4").await;
+    create_default_gear(&app, "brewer", "Hario", "V60").await;
+
+    let session = BrowserSession::new(&app.address).await.unwrap();
+    authenticate_browser(&session, &app).await.unwrap();
+    session.goto("/add?type=brew").await.unwrap();
+
+    let one = wait_for_visible(&session.driver, "#brew-size button:first-child")
+        .await
+        .unwrap();
+    let two = session
+        .driver
+        .find(By::Css("#brew-size button:last-child"))
+        .await
+        .unwrap();
+    let dose = session
+        .driver
+        .find(By::Name("coffee_weight"))
+        .await
+        .unwrap();
+    let volume = session.driver.find(By::Name("water_volume")).await.unwrap();
+
+    two.click().await.unwrap();
+    assert_eq!(dose.prop("value").await.unwrap().as_deref(), Some("30"));
+    assert_eq!(volume.prop("value").await.unwrap().as_deref(), Some("500"));
+    assert_eq!(
+        two.attr("aria-pressed").await.unwrap().as_deref(),
+        Some("true")
+    );
+
+    one.click().await.unwrap();
+    assert_eq!(dose.prop("value").await.unwrap().as_deref(), Some("15"));
+    assert_eq!(volume.prop("value").await.unwrap().as_deref(), Some("250"));
+    assert_eq!(
+        one.attr("aria-pressed").await.unwrap().as_deref(),
+        Some("true")
+    );
+
+    fill_input(&session.driver, "coffee_weight", "16")
+        .await
+        .unwrap();
+    assert_eq!(
+        one.attr("aria-pressed").await.unwrap().as_deref(),
+        Some("false")
+    );
+    assert_eq!(volume.prop("value").await.unwrap().as_deref(), Some("250"));
+
+    session.quit().await;
+}
+
+#[tokio::test]
 async fn create_full_chain_via_browser() {
     let app = spawn_app_with_auth().await;
     let session = BrowserSession::new(&app.address).await.unwrap();

@@ -551,6 +551,21 @@
           class="mt-4 flex flex-col gap-6 overflow-hidden pb-16 md:pb-0"
           onsubmit="sessionStorage.setItem('toast', 'Brew added')"
         >
+          <fieldset id="brew-size" class="min-w-0">
+            <legend class="mb-2 text-sm font-semibold text-text">Brew size</legend>
+            <div class="flex w-full gap-1 rounded-lg border p-1 sm:max-w-xs">
+              {% for (label, weight, volume) in [("1 cup", 15, 250), ("2 cups", 30, 500)] %}
+              <button
+                type="button"
+                class="min-h-11 flex-1 rounded-md px-4 py-2 text-sm font-semibold text-text-muted hover:text-text focus-visible:outline-2 focus-visible:outline-accent aria-pressed:bg-accent aria-pressed:text-accent-text"
+                data-attr:aria-pressed="String(Number($_brewWeight) === {{ weight }} && Number($_brewVolume) === {{ volume }})"
+                data-on:click="$_brewWeight = {{ weight }}; $_brewVolume = {{ volume }}"
+              >
+                {{ label }}
+              </button>
+              {% endfor %}
+            </div>
+          </fieldset>
           <!-- Coffee -->
           <div>
             <h4 class="text-sm font-semibold text-text mb-3">Coffee</h4>
