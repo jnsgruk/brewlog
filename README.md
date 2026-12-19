@@ -3,9 +3,6 @@
 **B{rew}log** is a self-hosted specialty coffee logging platform optimised for filter brewing
 enthusiasts. B{rew}log can be used for tracking roasters, roasts, brews, cafes and brewing gear.
 
-On Add Brew, the **1 cup** (15 g / 250 ml) and **2 cups** (30 g / 500 ml) presets
-fill in the coffee weight and water volume. Both values remain editable.
-
 B{rew}log features an LLM-powered "Bag Scanning" feature, which enables it to automatically fill
 roaster and coffee information using a photo of a bag. It also supports "check-ins" to log coffee
 enjoyed in a cafe.
